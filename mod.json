@@ -1,6 +1,7 @@
 {
-  "geode": "4.0.0",
-  "version": "1.0.0",
+  "geode": "$GEODE_VERSION",
+  "gd": { "android": "*" },
+  "version": "v1.0.0",
   "id": "konata_greed.levelage",
   "name": "LevelAge",
   "developer": "konata_greed",
