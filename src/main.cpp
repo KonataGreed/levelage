@@ -1,25 +1,39 @@
 #include <Geode/Geode.hpp>
 #include <Geode/modify/MenuLayer.hpp>
 #include <Geode/modify/PlayLayer.hpp>
+#include <Geode/modify/PlayerObject.hpp>
 #include <Geode/modify/GJGameLevel.hpp>
 #include <Geode/modify/GJBaseGameLayer.hpp>
+#include <Geode/modify/LevelBrowserLayer.hpp>
 #include <Geode/loader/GameEvent.hpp>
 #include <Geode/ui/OverlayManager.hpp>
 #include <Geode/ui/TextInput.hpp>
-#include "years.hpp"
-#include <Geode/modify/LevelBrowserLayer.hpp>
 #include <Geode/utils/async.hpp>
 #include <Geode/utils/web.hpp>
+#include "years.hpp"
+#include <algorithm>
+#include <ctime>
+#include <filesystem>
+#include <fstream>
+#include <random>
+#include <set>
 #include <sstream>
 #include <vector>
-#include <random>
+#ifdef LA_GDR2
+#include <gdr/gdr.hpp>
+#endif
 using namespace geode::prelude;
 
 static double speedValue() {
     return Mod::get()->getSettingValue<double>("speed");
 }
 
-// ---------- Bot: graba y repite toques por tick ----------
+static std::mt19937& rng() {
+    static std::mt19937 r(std::random_device{}());
+    return r;
+}
+
+// ---------- Bot ----------
 struct BotInput {
     unsigned int tick;
     int down;
@@ -32,18 +46,119 @@ enum class BotMode { Off, Record, Play };
 static BotMode g_botMode = BotMode::Off;
 static std::vector<BotInput> g_macro;
 static size_t g_botIndex = 0;
+static std::string g_macroName;
 
-static void saveMacro() {
-    std::string out;
-    for (auto const& i : g_macro) out += fmt::format("{} {} {} {}\n", i.tick, i.down, i.button, i.p1);
-    Mod::get()->setSavedValue<std::string>("macro", out);
+static std::filesystem::path macroDir() {
+    auto p = Mod::get()->getSaveDir() / "macros";
+    std::error_code ec;
+    std::filesystem::create_directories(p, ec);
+    return p;
 }
 
-static void loadMacro() {
-    std::stringstream ss(Mod::get()->getSavedValue<std::string>("macro", ""));
+static std::vector<std::string> macroList() {
+    std::vector<std::string> out;
+    std::error_code ec;
+    for (auto const& e : std::filesystem::directory_iterator(macroDir(), ec)) {
+        auto ext = e.path().extension().string();
+        if (ext == ".lamacro" || ext == ".gdr2") out.push_back(e.path().filename().string());
+    }
+    std::sort(out.begin(), out.end());
+    return out;
+}
+
+static bool saveMacroFile(std::string const& name) {
+    std::string out = "LAMACRO1\n";
+    for (auto const& i : g_macro) out += fmt::format("{} {} {} {}\n", i.tick, i.down, i.button, i.p1);
+    std::ofstream f(macroDir() / name, std::ios::binary);
+    if (!f) return false;
+    f << out;
+    return true;
+}
+
+#ifdef LA_GDR2
+struct LAReplay : gdr::Replay<LAReplay, gdr::Input<>> {
+    LAReplay() : Replay("LevelAge", 1) {}
+};
+
+template <class R>
+static bool resultOk(R const& r) {
+    if constexpr (requires { r.isOk(); }) return r.isOk();
+    else if constexpr (requires { r.has_value(); }) return r.has_value();
+    else return static_cast<bool>(r);
+}
+
+template <class R>
+static auto resultTake(R&& r) {
+    if constexpr (requires { r.unwrap(); }) return r.unwrap();
+    else if constexpr (requires { r.value(); }) return r.value();
+    else return *r;
+}
+
+static bool loadGdr2(std::vector<uint8_t> const& data) {
+    auto r = LAReplay::importData(data);
+    if (!resultOk(r)) return false;
+    auto replay = resultTake(std::move(r));
+    g_macro.clear();
+    double scale = replay.framerate > 0 ? 240.0 / replay.framerate : 1.0;
+    for (auto const& in : replay.inputs) {
+        g_macro.push_back({
+            static_cast<unsigned int>(static_cast<double>(in.frame) * scale),
+            in.down ? 1 : 0,
+            static_cast<int>(in.button),
+            in.player2 ? 0 : 1
+        });
+    }
+    std::stable_sort(g_macro.begin(), g_macro.end(),
+        [](BotInput const& a, BotInput const& b) { return a.tick < b.tick; });
+    return true;
+}
+
+static bool exportGdr2(std::string const& fileName) {
+    LAReplay rep;
+    rep.author = "LevelAge";
+    rep.framerate = 240.0;
+    for (auto const& i : g_macro) {
+        rep.inputs.push_back(gdr::Input<>(i.tick, static_cast<uint8_t>(i.button), i.p1 == 0, i.down != 0));
+    }
+    auto r = rep.exportData();
+    if (!resultOk(r)) return false;
+    auto bytes = resultTake(std::move(r));
+    std::ofstream f(macroDir() / fileName, std::ios::binary);
+    if (!f) return false;
+    f.write(reinterpret_cast<char const*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
+    return true;
+}
+#endif
+
+static bool loadMacroFile(std::string const& name) {
+    auto path = macroDir() / name;
+    std::ifstream f(path, std::ios::binary);
+    if (!f) return false;
+    std::string content((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+    if (path.extension() == ".gdr2") {
+#ifdef LA_GDR2
+        return loadGdr2(std::vector<uint8_t>(content.begin(), content.end()));
+#else
+        return false;
+#endif
+    }
+    std::stringstream ss(content);
+    std::string header;
+    std::getline(ss, header);
+    if (header != "LAMACRO1") return false;
     g_macro.clear();
     BotInput i;
     while (ss >> i.tick >> i.down >> i.button >> i.p1) g_macro.push_back(i);
+    return true;
+}
+
+static void finishRecording() {
+    if (g_botMode != BotMode::Record) return;
+    g_botMode = BotMode::Off;
+    if (g_macro.empty()) return;
+    g_macroName = fmt::format("macro_{}.lamacro", static_cast<long long>(std::time(nullptr)));
+    saveMacroFile(g_macroName);
+    Mod::get()->setSavedValue<std::string>("macro-name", g_macroName);
 }
 
 static bool safeOn() {
@@ -52,6 +167,7 @@ static bool safeOn() {
     return m->getSettingValue<bool>("safe-mode") || (m->getSettingValue<bool>("auto-safe") && cheats);
 }
 
+// ---------- Actualizador ----------
 static std::vector<int> parseVer(std::string s) {
     if (!s.empty() && (s[0] == 'v' || s[0] == 'V')) s.erase(0, 1);
     std::vector<int> v;
@@ -61,8 +177,6 @@ static std::vector<int> parseVer(std::string s) {
     v.resize(3);
     return v;
 }
-
-static void checkUpdate(bool manual);
 
 static void doUpdate(std::string url) {
     async::spawn(web::WebRequest().userAgent("levelage").get(url), [](web::WebResponse res) {
@@ -119,10 +233,13 @@ static void toggleSetting(char const* key) {
     m->setSettingValue<bool>(key, !m->getSettingValue<bool>(key));
 }
 
-// Abre una lista con IDs al azar del ano elegido: salen muchos mas niveles
-static void exploreYear() {
-    int year = static_cast<int>(Mod::get()->getSettingValue<int64_t>("year"));
-    int from = 0, to = 0;
+static int exploreCount() {
+    return std::clamp(static_cast<int>(Mod::get()->getSettingValue<int64_t>("explore-count")), 50, 500);
+}
+
+// Lista de IDs al azar dentro del rango del año (sin repetir, mezclados)
+static void exploreYear(int year) {
+    int from = 0, to = 0, pf = 0, pt = 0;
     if (!yearRange(year, from, to)) {
         FLAlertLayer::create("LevelAge", "No data for that year.", "OK")->show();
         return;
@@ -131,26 +248,34 @@ static void exploreYear() {
         FLAlertLayer::create("LevelAge", "Leave the level first.", "OK")->show();
         return;
     }
-    // el ultimo rango no tiene fin conocido
-    if (to >= 2000000000) to = from + 10000000;
-    static std::mt19937 rng(std::random_device{}());
+    if (to >= 2000000000) {
+        to = yearRange(year - 1, pf, pt) ? from + std::max(1000000, from - pf) : from + 10000000;
+    }
+    int count = exploreCount();
     std::uniform_int_distribution<int> dist(from, to - 1);
+    std::set<int> picked;
+    while (static_cast<int>(picked.size()) < count) picked.insert(dist(rng()));
+    std::vector<int> v(picked.begin(), picked.end());
+    std::shuffle(v.begin(), v.end(), rng());
     std::string ids;
-    for (int i = 0; i < 100; i++) {
+    for (size_t i = 0; i < v.size(); i++) {
         if (i) ids += ",";
-        ids += std::to_string(dist(rng));
+        ids += std::to_string(v[i]);
     }
     auto search = GJSearchObject::create(SearchType::MapPackOnClick, ids);
     CCDirector::get()->pushScene(CCTransitionFade::create(0.5f, LevelBrowserLayer::scene(search)));
 }
 
+// ---------- Menu ----------
 class LAPopup : public Popup {
 protected:
     static constexpr int kTabs = 4;
     std::vector<CCNode*> m_pages[kTabs];
     CCLabelBMFont* m_tabLabels[kTabs] = {};
     CCLabelBMFont* m_speedLabel = nullptr;
+    CCLabelBMFont* m_countLabel = nullptr;
     CCLabelBMFont* m_botLabel = nullptr;
+    CCLabelBMFont* m_nameLabel = nullptr;
     int m_page = 0;
 
     CCLabelBMFont* addText(std::string const& text, float x, float y, float scale = 0.4f, bool center = false) {
@@ -218,11 +343,35 @@ protected:
         m_speedLabel->setString(fmt::format("Speed: {:.1f}x", speedValue()).c_str());
     }
 
+    void changeCount(int delta) {
+        int v = std::clamp(exploreCount() + delta, 50, 500);
+        Mod::get()->setSettingValue<int64_t>("explore-count", v);
+        m_countLabel->setString(fmt::format("Levels per search: {}", v).c_str());
+    }
+
+    void updateBotLabel() {
+        char const* state = g_botMode == BotMode::Record ? "Recording"
+            : g_botMode == BotMode::Play ? "Playing" : "Idle";
+        m_botLabel->setString(fmt::format("{} - {} clicks", state, g_macro.size()).c_str());
+        std::string n = g_macroName.empty() ? "(no macro)" : g_macroName;
+        if (n.size() > 26) n = n.substr(0, 23) + "...";
+        m_nameLabel->setString(n.c_str());
+    }
+
     void setBot(BotMode mode) {
-        if (g_botMode == BotMode::Record && mode != BotMode::Record) saveMacro();
-        if (mode == BotMode::Record) g_macro.clear();
-        if (mode == BotMode::Play) loadMacro();
-        g_botMode = mode;
+        if (mode == BotMode::Off) {
+            finishRecording();
+            g_botMode = BotMode::Off;
+        } else if (mode == BotMode::Record) {
+            g_macro.clear();
+            g_botMode = BotMode::Record;
+        } else {
+            if (g_macroName.empty() || !loadMacroFile(g_macroName)) {
+                FLAlertLayer::create("Bot", "Select a valid macro first (use < >).", "OK")->show();
+                return;
+            }
+            g_botMode = BotMode::Play;
+        }
         g_botIndex = 0;
         updateBotLabel();
         if (mode != BotMode::Off) {
@@ -230,40 +379,94 @@ protected:
         }
     }
 
-    void updateBotLabel() {
-        char const* state = g_botMode == BotMode::Record ? "Recording"
-            : g_botMode == BotMode::Play ? "Playing" : "Off";
-        m_botLabel->setString(fmt::format("{} - {} clicks", state, g_macro.size()).c_str());
+    void cycleMacro(int dir) {
+        auto list = macroList();
+        if (list.empty()) {
+            g_macroName.clear();
+            updateBotLabel();
+            return;
+        }
+        int n = static_cast<int>(list.size());
+        auto it = std::find(list.begin(), list.end(), g_macroName);
+        int idx = it == list.end() ? 0 : static_cast<int>(it - list.begin()) + dir;
+        idx = ((idx % n) + n) % n;
+        g_macroName = list[idx];
+        Mod::get()->setSavedValue<std::string>("macro-name", g_macroName);
+        updateBotLabel();
+    }
+
+    void deleteMacro() {
+        if (g_macroName.empty()) return;
+        std::string name = g_macroName;
+        createQuickPopup("Delete macro", fmt::format("Delete {}?", name), "No", "Delete",
+            [this, name](FLAlertLayer*, bool yes) {
+                if (!yes) return;
+                std::error_code ec;
+                std::filesystem::remove(macroDir() / name, ec);
+                g_macroName.clear();
+                cycleMacro(0);
+            });
+    }
+
+    void exportMacro() {
+#ifdef LA_GDR2
+        if (g_macroName.empty() || !loadMacroFile(g_macroName)) {
+            FLAlertLayer::create("Bot", "Select a valid macro first.", "OK")->show();
+            return;
+        }
+        std::string out = std::filesystem::path(g_macroName).stem().string() + ".gdr2";
+        if (exportGdr2(out)) {
+            FLAlertLayer::create("Bot", fmt::format("Exported: {}", out).c_str(), "OK")->show();
+        } else {
+            FLAlertLayer::create("Bot", "Export failed.", "OK")->show();
+        }
+#else
+        FLAlertLayer::create("Bot", "This build has no GDR2 support.", "OK")->show();
+#endif
     }
 
     bool init() {
         if (!Popup::init(380.f, 250.f, "GJ_square02.png")) return false;
         this->setTitle("LevelAge");
 
-        auto side = CCLayerColor::create(ccc4(0, 0, 0, 90), 100.f, 200.f);
+        auto side = CCScale9Sprite::create("square02_001.png");
+        side->setContentSize({100.f, 200.f});
+        side->setAnchorPoint({0.f, 0.f});
         side->setPosition({10.f, 12.f});
+        side->setOpacity(110);
         m_mainLayer->addChild(side);
+
+        auto ver = CCLabelBMFont::create(Mod::get()->getVersion().toVString().c_str(), "chatFont.fnt");
+        ver->setScale(0.5f);
+        ver->setOpacity(140);
+        ver->setPosition({60.f, 22.f});
+        m_mainLayer->addChild(ver);
 
         addTab(0, "GJ_starsIcon_001.png", "Player");
         addTab(1, "GJ_downloadsIcon_001.png", "Levels");
         addTab(2, "GJ_timeIcon_001.png", "Bot");
         addTab(3, "GJ_likesIcon_001.png", "Settings");
 
-        float const cx = 240.f;
+        float const cx = 245.f;
 
+        if (g_macroName.empty()) g_macroName = Mod::get()->getSavedValue<std::string>("macro-name", "");
+
+        // --- Player ---
         m_page = 0;
-        addToggle("noclip", "Noclip", 195.f);
-        addToggle("hide-player", "Hide player", 165.f);
-        addToggle("hide-attempts", "Hide attempts", 135.f);
-        m_speedLabel = addText("", cx, 95.f, 0.45f, true);
+        addToggle("noclip", "Noclip", 200.f);
+        addToggle("no-death-effect", "No death effect", 172.f);
+        addToggle("hide-player", "Hide player", 144.f);
+        addToggle("hide-attempts", "Hide attempts", 116.f);
+        m_speedLabel = addText("", cx, 84.f, 0.45f, true);
         changeSpeed(0.0);
-        addButton("-", cx - 60.f, 60.f, [this](auto) { changeSpeed(-0.1); });
-        addButton("1x", cx, 60.f, [this](auto) { changeSpeed(1.0 - speedValue()); });
-        addButton("+", cx + 60.f, 60.f, [this](auto) { changeSpeed(0.1); });
+        addButton("-", cx - 60.f, 50.f, [this](auto) { changeSpeed(-0.1); });
+        addButton("1x", cx, 50.f, [this](auto) { changeSpeed(1.0 - speedValue()); });
+        addButton("+", cx + 60.f, 50.f, [this](auto) { changeSpeed(0.1); });
 
+        // --- Levels ---
         m_page = 1;
-        addText("Year:", cx - 60.f, 190.f, 0.45f, true);
-        auto input = TextInput::create(80.f, "2024");
+        addText("Year:", cx - 70.f, 200.f, 0.45f, true);
+        auto input = TextInput::create(80.f, "2020");
         input->setCommonFilter(CommonFilter::Uint);
         input->setMaxCharCount(4);
         input->setString(std::to_string(Mod::get()->getSettingValue<int64_t>("year")));
@@ -272,24 +475,48 @@ protected:
             int y = std::atoi(s.c_str());
             if (y >= 2013 && y <= 2026) Mod::get()->setSettingValue<int64_t>("year", y);
         });
-        input->setPosition({cx + 15.f, 190.f});
+        input->setPosition({cx + 10.f, 200.f});
         m_mainLayer->addChild(input);
         m_pages[m_page].push_back(input);
-        addButton("Explore this year", cx, 145.f, [](auto) { exploreYear(); });
-        addText("Random levels from that year", cx, 120.f, 0.3f, true);
-    
-        m_page = 2;
-        m_botLabel = addText("", cx, 190.f, 0.4f, true);
-        updateBotLabel();
-        addButton("Record", cx, 150.f, [this](auto) { setBot(BotMode::Record); });
-        addButton("Play", cx, 110.f, [this](auto) { setBot(BotMode::Play); });
-        addButton("Stop", cx, 70.f, [this](auto) { setBot(BotMode::Off); });
-        addText("Stores a single macro", cx, 35.f, 0.3f, true);
+        addButton("Explore this year", cx, 160.f, [](auto) {
+            exploreYear(static_cast<int>(Mod::get()->getSettingValue<int64_t>("year")));
+        });
+        addButton("Random year", cx, 125.f, [](auto) {
+            exploreYear(2013 + static_cast<int>(rng()() % 14));
+        });
+        m_countLabel = addText("", cx, 90.f, 0.4f, true);
+        changeCount(0);
+        addButton("-", cx - 50.f, 60.f, [this](auto) { changeCount(-50); });
+        addButton("+", cx + 50.f, 60.f, [this](auto) { changeCount(50); });
+        addText("More levels = slower to load", cx, 30.f, 0.3f, true);
 
+        // --- Bot ---
+        m_page = 2;
+        m_botLabel = addText("", cx, 205.f, 0.38f, true);
+        m_nameLabel = addText("", cx, 178.f, 0.4f, true);
+        addButton("<", cx - 105.f, 178.f, [this](auto) { cycleMacro(-1); });
+        addButton(">", cx + 105.f, 178.f, [this](auto) { cycleMacro(1); });
+        updateBotLabel();
+        addButton("Record", cx - 85.f, 140.f, [this](auto) { setBot(BotMode::Record); });
+        addButton("Play", cx, 140.f, [this](auto) { setBot(BotMode::Play); });
+        addButton("Stop", cx + 85.f, 140.f, [this](auto) { setBot(BotMode::Off); });
+        addButton("Delete", cx - 85.f, 100.f, [this](auto) { deleteMacro(); });
+        addButton("To GDR2", cx, 100.f, [this](auto) { exportMacro(); });
+        addButton("Refresh", cx + 85.f, 100.f, [this](auto) { cycleMacro(0); });
+        addText("Import .gdr2 / .lamacro files into:", cx, 65.f, 0.28f, true);
+        std::string dir = macroDir().string();
+        if (dir.size() > 58) dir = "..." + dir.substr(dir.size() - 55);
+        addText(dir, cx, 50.f, 0.22f, true);
+        addText("Note: Click Between Frames may not work with bots", cx, 30.f, 0.26f, true);
+
+        // --- Settings ---
         m_page = 3;
-        addToggle("safe-mode", "Safe mode", 190.f);
-        addToggle("auto-safe", "Auto safe", 160.f);
+        addToggle("safe-mode", "Safe mode", 195.f);
+        addToggle("auto-safe", "Auto safe", 167.f);
+        addToggle("auto-update", "Check updates on launch", 139.f);
         addButton("Check for updates", cx, 100.f, [](auto) { checkUpdate(true); });
+        addText("Tip: install Click Between Frames", cx, 60.f, 0.3f, true);
+        addText("from the Geode mod list for CBF.", cx, 45.f, 0.3f, true);
 
         showTab(std::clamp(Mod::get()->getSavedValue<int>("tab", 0), 0, kTabs - 1));
         return true;
@@ -382,9 +609,16 @@ class $modify(LAMenu, MenuLayer) {
         static bool checked = false;
         if (!checked) {
             checked = true;
-            checkUpdate(false);
+            if (Mod::get()->getSettingValue<bool>("auto-update")) checkUpdate(false);
         }
         return true;
+    }
+};
+
+class $modify(LAPlayer, PlayerObject) {
+    void playDeathEffect() {
+        if (Mod::get()->getSettingValue<bool>("no-death-effect")) return;
+        PlayerObject::playDeathEffect();
     }
 };
 
@@ -407,7 +641,6 @@ class $modify(LAPlay, PlayLayer) {
         if (m_attemptLabel) m_attemptLabel->setVisible(!Mod::get()->getSettingValue<bool>("hide-attempts"));
     }
     void levelComplete() {
-        // en safe mode se completa como modo prueba, sin llamar a onQuit()
         bool wasTest = m_isTestMode;
         if (safeOn()) m_isTestMode = true;
         PlayLayer::levelComplete();
@@ -416,7 +649,6 @@ class $modify(LAPlay, PlayLayer) {
     void resetLevel() {
         PlayLayer::resetLevel();
         auto tick = m_gameState.m_currentProgress;
-        // en practica, al volver a un checkpoint se borra lo grabado despues
         if (g_botMode == BotMode::Record) {
             std::erase_if(g_macro, [tick](BotInput const& i) { return i.tick >= tick; });
         }
@@ -424,7 +656,7 @@ class $modify(LAPlay, PlayLayer) {
         while (g_botIndex < g_macro.size() && g_macro[g_botIndex].tick < tick) g_botIndex++;
     }
     void onQuit() {
-        if (g_botMode == BotMode::Record) saveMacro();
+        finishRecording();
         CCDirector::get()->getScheduler()->setTimeScale(1.f);
         PlayLayer::onQuit();
     }
