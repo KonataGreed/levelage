@@ -1,0 +1,9 @@
+{
+  "geode": "4.0.0",
+  "version": "1.0.0",
+  "id": "konata_greed.levelage",
+  "name": "LevelAge",
+  "developer": "konata_greed",
+  "description": "Filtra niveles por antigüedad de subida.",
+  "tags": ["online", "enhancement"]
+}
