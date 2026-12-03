@@ -3,21 +3,16 @@
   "gd": {
     "android": "*"
   },
-  "version": "v1.4.0",
+  "version": "v1.4.1",
   "id": "konata_greed.levelage",
   "name": "LevelAge",
   "developer": "konata_greed",
-  "description": "Menu flotante: filtro por año, noclip, safe mode y actualizador.",
+  "description": "Floating menu: explore levels by year, noclip, safe mode, bot and auto-updater.",
   "tags": [
     "online",
     "enhancement"
   ],
   "settings": {
-    "enabled": {
-      "type": "bool",
-      "name": "Filtro por año",
-      "default": false
-    },
     "noclip": {
       "type": "bool",
       "name": "Noclip",
@@ -26,37 +21,37 @@
     "safe-mode": {
       "type": "bool",
       "name": "Safe mode",
-      "description": "No guarda progreso",
+      "description": "Progress is not saved",
       "default": false
     },
     "auto-safe": {
       "type": "bool",
       "name": "Auto safe mode",
-      "description": "Activa safe mode si usas noclip o velocidad",
+      "description": "Enables safe mode when using noclip, speed or the bot",
       "default": true
     },
     "speed": {
       "type": "float",
-      "name": "Velocidad del juego",
+      "name": "Game speed",
       "default": 1.0,
       "min": 0.1,
       "max": 3.0
     },
     "year": {
       "type": "int",
-      "name": "Año",
+      "name": "Year",
       "default": 2024,
       "min": 2013,
       "max": 2026
     },
     "hide-player": {
       "type": "bool",
-      "name": "Ocultar jugador",
+      "name": "Hide player",
       "default": false
     },
     "hide-attempts": {
       "type": "bool",
-      "name": "Ocultar intentos",
+      "name": "Hide attempts",
       "default": false
     }
   }

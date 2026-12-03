@@ -67,15 +67,15 @@ static void checkUpdate(bool manual);
 static void doUpdate(std::string url) {
     async::spawn(web::WebRequest().userAgent("levelage").get(url), [](web::WebResponse res) {
         if (!res.ok()) {
-            FLAlertLayer::create("LevelAge", "No se pudo descargar la actualización.", "OK")->show();
+            FLAlertLayer::create("LevelAge", "Could not download the update.", "OK")->show();
             return;
         }
         auto path = dirs::getModsDir() / "konata_greed.levelage.geode";
         if (file::writeBinary(path, res.data()).isErr()) {
-            FLAlertLayer::create("LevelAge", "No se pudo guardar el archivo.", "OK")->show();
+            FLAlertLayer::create("LevelAge", "Could not save the file.", "OK")->show();
             return;
         }
-        FLAlertLayer::create("LevelAge", "Actualizado. Reinicia el juego para aplicar.", "OK")->show();
+        FLAlertLayer::create("LevelAge", "Updated. Restart the game to apply.", "OK")->show();
     });
 }
 
@@ -84,7 +84,7 @@ static void checkUpdate(bool manual) {
     async::spawn(std::move(req), [manual](web::WebResponse res) {
         auto cur = Mod::get()->getVersion().toVString();
         if (!res.ok()) {
-            if (manual) FLAlertLayer::create("LevelAge", "No se pudo consultar GitHub.", "OK")->show();
+            if (manual) FLAlertLayer::create("LevelAge", "Could not reach GitHub.", "OK")->show();
             return;
         }
         auto json = res.json();
@@ -100,13 +100,13 @@ static void checkUpdate(bool manual) {
             }
         }
         if (tag.empty() || url.empty() || !(parseVer(tag) > parseVer(cur))) {
-            if (manual) FLAlertLayer::create("LevelAge", "Ya tienes la última versión.", "OK")->show();
+            if (manual) FLAlertLayer::create("LevelAge", "You already have the latest version.", "OK")->show();
             return;
         }
         createQuickPopup(
             "LevelAge",
-            fmt::format("Hay una versión nueva: {} (tienes {}).", tag, cur),
-            "Luego", "Actualizar",
+            fmt::format("New version available: {} (you have {}).", tag, cur),
+            "Later", "Update",
             [url](FLAlertLayer*, bool update) {
                 if (update) doUpdate(url);
             }
@@ -124,11 +124,11 @@ static void exploreYear() {
     int year = static_cast<int>(Mod::get()->getSettingValue<int64_t>("year"));
     int from = 0, to = 0;
     if (!yearRange(year, from, to)) {
-        FLAlertLayer::create("LevelAge", "No hay datos para ese ano.", "OK")->show();
+        FLAlertLayer::create("LevelAge", "No data for that year.", "OK")->show();
         return;
     }
     if (PlayLayer::get()) {
-        FLAlertLayer::create("LevelAge", "Sal del nivel primero.", "OK")->show();
+        FLAlertLayer::create("LevelAge", "Leave the level first.", "OK")->show();
         return;
     }
     // el ultimo rango no tiene fin conocido
@@ -215,7 +215,7 @@ protected:
     void changeSpeed(double delta) {
         double v = std::clamp(speedValue() + delta, 0.1, 3.0);
         Mod::get()->setSettingValue<double>("speed", v);
-        m_speedLabel->setString(fmt::format("Velocidad: {:.1f}x", speedValue()).c_str());
+        m_speedLabel->setString(fmt::format("Speed: {:.1f}x", speedValue()).c_str());
     }
 
     void setBot(BotMode mode) {
@@ -226,14 +226,14 @@ protected:
         g_botIndex = 0;
         updateBotLabel();
         if (mode != BotMode::Off) {
-            FLAlertLayer::create("Bot", "Reinicia el nivel desde el inicio para empezar.", "OK")->show();
+            FLAlertLayer::create("Bot", "Restart the level from the beginning to start.", "OK")->show();
         }
     }
 
     void updateBotLabel() {
-        char const* state = g_botMode == BotMode::Record ? "Grabando"
-            : g_botMode == BotMode::Play ? "Reproduciendo" : "Apagado";
-        m_botLabel->setString(fmt::format("{} - {} toques", state, g_macro.size()).c_str());
+        char const* state = g_botMode == BotMode::Record ? "Recording"
+            : g_botMode == BotMode::Play ? "Playing" : "Off";
+        m_botLabel->setString(fmt::format("{} - {} clicks", state, g_macro.size()).c_str());
     }
 
     bool init() {
@@ -244,17 +244,17 @@ protected:
         side->setPosition({10.f, 12.f});
         m_mainLayer->addChild(side);
 
-        addTab(0, "GJ_starsIcon_001.png", "Jugador");
-        addTab(1, "GJ_downloadsIcon_001.png", "Niveles");
+        addTab(0, "GJ_starsIcon_001.png", "Player");
+        addTab(1, "GJ_downloadsIcon_001.png", "Levels");
         addTab(2, "GJ_timeIcon_001.png", "Bot");
-        addTab(3, "GJ_likesIcon_001.png", "Ajustes");
+        addTab(3, "GJ_likesIcon_001.png", "Settings");
 
         float const cx = 240.f;
 
         m_page = 0;
         addToggle("noclip", "Noclip", 195.f);
-        addToggle("hide-player", "Ocultar jugador", 165.f);
-        addToggle("hide-attempts", "Ocultar intentos", 135.f);
+        addToggle("hide-player", "Hide player", 165.f);
+        addToggle("hide-attempts", "Hide attempts", 135.f);
         m_speedLabel = addText("", cx, 95.f, 0.45f, true);
         changeSpeed(0.0);
         addButton("-", cx - 60.f, 60.f, [this](auto) { changeSpeed(-0.1); });
@@ -262,7 +262,7 @@ protected:
         addButton("+", cx + 60.f, 60.f, [this](auto) { changeSpeed(0.1); });
 
         m_page = 1;
-        addText("Ano:", cx - 60.f, 190.f, 0.45f, true);
+        addText("Year:", cx - 60.f, 190.f, 0.45f, true);
         auto input = TextInput::create(80.f, "2024");
         input->setCommonFilter(CommonFilter::Uint);
         input->setMaxCharCount(4);
@@ -275,22 +275,21 @@ protected:
         input->setPosition({cx + 15.f, 190.f});
         m_mainLayer->addChild(input);
         m_pages[m_page].push_back(input);
-        addButton("Explorar ese ano", cx, 145.f, [](auto) { exploreYear(); });
-        addText("Niveles al azar de ese ano", cx, 120.f, 0.3f, true);
-        addToggle("enabled", "Filtrar busquedas", 80.f);
-
+        addButton("Explore this year", cx, 145.f, [](auto) { exploreYear(); });
+        addText("Random levels from that year", cx, 120.f, 0.3f, true);
+    
         m_page = 2;
         m_botLabel = addText("", cx, 190.f, 0.4f, true);
         updateBotLabel();
-        addButton("Grabar", cx, 150.f, [this](auto) { setBot(BotMode::Record); });
-        addButton("Reproducir", cx, 110.f, [this](auto) { setBot(BotMode::Play); });
-        addButton("Detener", cx, 70.f, [this](auto) { setBot(BotMode::Off); });
-        addText("Guarda un solo macro", cx, 35.f, 0.3f, true);
+        addButton("Record", cx, 150.f, [this](auto) { setBot(BotMode::Record); });
+        addButton("Play", cx, 110.f, [this](auto) { setBot(BotMode::Play); });
+        addButton("Stop", cx, 70.f, [this](auto) { setBot(BotMode::Off); });
+        addText("Stores a single macro", cx, 35.f, 0.3f, true);
 
         m_page = 3;
         addToggle("safe-mode", "Safe mode", 190.f);
         addToggle("auto-safe", "Auto safe", 160.f);
-        addButton("Buscar actualizacion", cx, 100.f, [](auto) { checkUpdate(true); });
+        addButton("Check for updates", cx, 100.f, [](auto) { checkUpdate(true); });
 
         showTab(std::clamp(Mod::get()->getSavedValue<int>("tab", 0), 0, kTabs - 1));
         return true;
@@ -453,22 +452,5 @@ class $modify(LASave, GJGameLevel) {
     void savePercentage(int percent, bool practice, int clicks, int attempts, bool challenge) {
         if (safeOn()) return;
         GJGameLevel::savePercentage(percent, practice, clicks, attempts, challenge);
-    }
-};
-
-class $modify(AgeBrowser, LevelBrowserLayer) {
-    void loadLevelsFinished(CCArray* levels, char const* key, int type) {
-        int year = static_cast<int>(Mod::get()->getSettingValue<int64_t>("year"));
-        int from = 0, to = 0;
-        if (levels && Mod::get()->getSettingValue<bool>("enabled") && yearRange(year, from, to)) {
-            auto kept = CCArray::create();
-            for (auto level : CCArrayExt<GJGameLevel*>(levels)) {
-                int id = level->m_levelID.value();
-                // los niveles locales (id 0) no se filtran
-                if (id == 0 || (id >= from && id < to)) kept->addObject(level);
-            }
-            levels = kept;
-        }
-        LevelBrowserLayer::loadLevelsFinished(levels, key, type);
     }
 };
