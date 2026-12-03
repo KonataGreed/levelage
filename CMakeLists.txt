@@ -1,7 +1,0 @@
-cmake_minimum_required(VERSION 3.21)
-project(levelage VERSION 1.0.0)
-if (NOT DEFINED ENV{GEODE_SDK})
-    message(FATAL_ERROR "Falta GEODE_SDK")
-endif()
-add_subdirectory($ENV{GEODE_SDK} ${CMAKE_BINARY_DIR}/geode)
-setup_geode_mod(...)
