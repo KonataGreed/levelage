@@ -8,5 +8,10 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: geode-sdk/build-geode-mod@main
+        id: build
         with:
           target: Android64
+      - uses: actions/upload-artifact@v4
+        with:
+          name: levelage
+          path: ${{ steps.build.outputs.build-output }}
