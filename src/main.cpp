@@ -75,7 +75,8 @@ static void checkUpdate(bool manual) {
         auto v = json.unwrap();
         std::string tag = v["tag_name"].asString().unwrapOr("");
         std::string url;
-        for (auto& a : v["assets"].asArray().unwrapOr(std::vector<matjson::Value>{})) {
+        auto assets = v["assets"].asArray();
+        if (assets.isOk()) for (auto& a : assets.unwrap()) {
             std::string name = a["name"].asString().unwrapOr("");
             if (name.size() > 6 && name.substr(name.size() - 6) == ".geode") {
                 url = a["browser_download_url"].asString().unwrapOr("");
