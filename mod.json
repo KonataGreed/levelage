@@ -1,5 +1,5 @@
 {
-  "geode": "$GEODE_VERSION",
+  "geode": "6.1.0",
   "gd": { "android": "*" },
   "version": "v1.0.0",
   "id": "konata_greed.levelage",
