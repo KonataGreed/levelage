@@ -1,10 +1,33 @@
 {
   "geode": "6.1.0",
   "gd": { "android": "*" },
-  "version": "v1.0.0",
+  "version": "v1.1.0",
   "id": "konata_greed.levelage",
   "name": "LevelAge",
   "developer": "konata_greed",
   "description": "Filtra niveles por antigüedad de subida.",
-  "tags": ["online", "enhancement"]
+  "tags": ["online", "enhancement"],
+  "settings": {
+    "enabled": {
+      "type": "bool",
+      "name": "Activar filtro",
+      "default": true
+    },
+    "min-years": {
+      "type": "int",
+      "name": "Edad mínima (años)",
+      "description": "Oculta niveles más nuevos que esto. 0 = sin límite.",
+      "default": 2,
+      "min": 0,
+      "max": 15
+    },
+    "max-years": {
+      "type": "int",
+      "name": "Edad máxima (años)",
+      "description": "Oculta niveles más viejos que esto. 0 = sin límite.",
+      "default": 0,
+      "min": 0,
+      "max": 15
+    }
+  }
 }
